@@ -72,11 +72,11 @@
     crop: null,
 
     grid: {
-      targetCellPx: 3.8,   // on-screen width of one character in CSS px (crisp, readable 0 and O shapes)
-      minCols: 100,        // never fewer columns (keeps the face recognisable on phones)
-      maxCols: 720,
-      maxCells: 130000,    // upper limit of characters, for speed
-      lowPowerMaxCells: 75000,
+      targetCellPx: 2.6,   // on-screen width of one character in CSS px (smallest: maximum picture detail)
+      minCols: 140,        // never fewer columns (keeps the face detailed on phones)
+      maxCols: 1000,
+      maxCells: 240000,    // upper limit of characters, for speed
+      lowPowerMaxCells: 110000,
       maxCanvasPixels: 9e6, // limit for very large / high-resolution screens
       cellAspect: 1.72,    // character cell height ÷ width
     },
@@ -91,11 +91,11 @@
     // Each cell also gets a soft, low-opacity wash of its own colour under the
     // character. This keeps the portrait's colours and the face readable at
     // small sizes, while the characters carry the detail.
-    cellFill: 0.16,        // only a faint glow under the characters: crisp text on black
-    glyphBoost: 1.12,      // characters are thin, so lift their brightness (hue unchanged)
+    cellFill: 0.38,        // glow under the characters (helps the picture read clearly)
+    glyphBoost: 1.5,       // characters are thin, so lift their brightness strongly (hue unchanged)
     edgeChars: false,      // (not used in this edition)
     edgeThreshold: 0.5,    // 0..1, higher = fewer edge characters
-    charGamma: 1.15,       // < 1 brightens character choice, > 1 darkens it
+    charGamma: 0.9,        // < 1 = denser, brighter characters; > 1 = sparser, darker
 
     fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace',
     fontWeight: 700,
@@ -104,9 +104,9 @@
 
     // ---- Noir look ----
     vivid: {
-      saturation: 1.3,     // richer colours on the person (same hues)
-      brightness: 1.1,
-      contrast: 1.1,
+      saturation: 1.35,    // richer colours on the person (same hues)
+      brightness: 1.3,     // maximum-brightness look
+      contrast: 1.35,      // strong contrast: bright highlights, deep shadows
       detail: 1.6,         // local contrast for clearer features (0 = off)
     },
     ghost: {
@@ -516,6 +516,15 @@
     return out;
   }
 
+  /**
+   * How much a character's colour can be brightened (up to glyphBoost)
+   * without any channel exceeding 255, so the hue never shifts.
+   */
+  function boostFactor(r, g, b) {
+    const peak = Math.max(r, g, b, 1);
+    return Math.min(CONFIG.glyphBoost, 255 / peak);
+  }
+
   /** Simple box blur of a cols × rows grid (rx, ry = radius in cells). */
   function boxBlur(src, cols, rows, rx, ry) {
     const tmp = new Float32Array(src.length);
@@ -561,10 +570,21 @@
       if (subj[i] <= 0) continue;
       const r = rgbF[i * 3], g = rgbF[i * 3 + 1], b = rgbF[i * 3 + 2];
       const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const f = (c) => clamp((128 + ((Y + (c - Y) * V.saturation) * V.brightness - 128) * V.contrast), 0, 255);
-      rgbF[i * 3] = lerp(r, f(r), subj[i]);
-      rgbF[i * 3 + 1] = lerp(g, f(g), subj[i]);
-      rgbF[i * 3 + 2] = lerp(b, f(b), subj[i]);
+      // 1. Richer colour (saturation around the pixel's own brightness).
+      let R = Y + (r - Y) * V.saturation;
+      let Gc = Y + (g - Y) * V.saturation;
+      let B = Y + (b - Y) * V.saturation;
+      // 2. Brightness + contrast applied to LUMINANCE only, then the colour is
+      //    scaled as a whole, so every hue (e.g. skin tone) stays true.
+      const Y2 = clamp(128 + (Y * V.brightness - 128) * V.contrast, 0, 255);
+      const k = Y > 1 ? Y2 / Y : 1;
+      R = Math.max(0, R * k); Gc = Math.max(0, Gc * k); B = Math.max(0, B * k);
+      // 3. If a channel would exceed 255, scale all three down together (no hue shift).
+      const peak = Math.max(R, Gc, B);
+      if (peak > 255) { const q = 255 / peak; R *= q; Gc *= q; B *= q; }
+      rgbF[i * 3] = lerp(r, R, subj[i]);
+      rgbF[i * 3 + 1] = lerp(g, Gc, subj[i]);
+      rgbF[i * 3 + 2] = lerp(b, B, subj[i]);
     }
 
     // --- Brightness scale taken from the FACE (2nd–98th percentile), so the
@@ -582,7 +602,7 @@
     const pool = subjLum.length > 60 ? Float32Array.from(subjLum) : Float32Array.from(lum);
     const sorted = pool.sort();
     const lo = sorted[Math.floor(sorted.length * 0.02)];
-    const hi = sorted[Math.floor(sorted.length * 0.98)];
+    const hi = sorted[Math.floor(sorted.length * 0.93)]; // more of the face reaches the brightest characters
     const span = Math.max(0.05, hi - lo);
     const norm = (v) => clamp((v - lo) / span, 0, 1);
     const ln = lum.map(norm);
@@ -692,12 +712,10 @@
     // because thin character strokes look darker than solid pixels.
     const boost = CONFIG.glyphBoost;
     for (let i = 0; i < n; i++) {
-      colorStr[i] = rgba(
-        Math.min(255, rgb[i * 3] * boost),
-        Math.min(255, rgb[i * 3 + 1] * boost),
-        Math.min(255, rgb[i * 3 + 2] * boost),
-        alpha[i]);
+      const k = boostFactor(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
+      colorStr[i] = rgba(rgb[i * 3] * k, rgb[i * 3 + 1] * k, rgb[i * 3 + 2] * k, alpha[i]);
     }
+    void boost;
 
     // --- Eye cells and eyelid colours for blinking
     // A cell belongs to an eye when it overlaps the measured eye opening
@@ -902,11 +920,11 @@
     const colors = makeCanvas(G.cols, G.rows);
     const cctx = colors.getContext('2d');
     const cimg = cctx.createImageData(G.cols, G.rows);
-    const boost = CONFIG.glyphBoost;
     for (let i = 0; i < G.n; i++) {
-      cimg.data[i * 4] = G.rgb[i * 3] * boost;
-      cimg.data[i * 4 + 1] = G.rgb[i * 3 + 1] * boost;
-      cimg.data[i * 4 + 2] = G.rgb[i * 3 + 2] * boost;
+      const k = boostFactor(G.rgb[i * 3], G.rgb[i * 3 + 1], G.rgb[i * 3 + 2]);
+      cimg.data[i * 4] = G.rgb[i * 3] * k;
+      cimg.data[i * 4 + 1] = G.rgb[i * 3 + 1] * k;
+      cimg.data[i * 4 + 2] = G.rgb[i * 3 + 2] * k;
       cimg.data[i * 4 + 3] = 255 * G.alpha[i];
     }
     cctx.putImageData(cimg, 0, 0);
@@ -1127,10 +1145,10 @@
       const y = row * G.cellH;
       const e = Math.sin(Math.PI * p);        // 0 → 1 → 0, smooth cross-fade
       const a = G.alpha[i];
-      const boost = CONFIG.glyphBoost;
-      const r = Math.min(255, G.rgb[i * 3] * boost);
-      const g = Math.min(255, G.rgb[i * 3 + 1] * boost);
-      const b = Math.min(255, G.rgb[i * 3 + 2] * boost);
+      const kb = boostFactor(G.rgb[i * 3], G.rgb[i * 3 + 1], G.rgb[i * 3 + 2]);
+      const r = G.rgb[i * 3] * kb;
+      const g = G.rgb[i * 3 + 1] * kb;
+      const b = G.rgb[i * 3 + 2] * kb;
       restoreCell(ctx, G, x, y);
       ctx.fillStyle = rgba(r, g, b, a * (1 - e));
       ctx.fillText(G.chars[i], x + G.cellW / 2, y + G.cellH / 2);
