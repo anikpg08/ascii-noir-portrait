@@ -108,6 +108,7 @@
       brightness: 1.3,     // maximum-brightness look
       contrast: 1.35,      // strong contrast: bright highlights, deep shadows
       detail: 1.6,         // local contrast for clearer features (0 = off)
+      fabricDetail: 0.8,   // extra texture for scarf and dress folds/embroidery (never the face)
     },
     ghost: {
       opacity: 0.32,       // how visible the faint background is (0 = pure black)
@@ -517,6 +518,16 @@
   }
 
   /**
+   * Soft "knee": values below k pass unchanged; above k they approach 1
+   * gradually instead of clipping, keeping detail in the brightest areas.
+   */
+  function softKnee(x, k) {
+    if (x <= k) return x;
+    const r = 1 - k;
+    return k + r * (1 - Math.exp(-(x - k) / r));
+  }
+
+  /**
    * How much a character's colour can be brightened (up to glyphBoost)
    * without any channel exceeding 255, so the hue never shifts.
    */
@@ -564,11 +575,30 @@
     const lum0 = new Float32Array(n);
     for (let i = 0; i < n; i++) lum0[i] = luma(rgbF[i * 3], rgbF[i * 3 + 1], rgbF[i * 3 + 2]);
 
-    // --- Vivid colours on the person: same hues, richer and brighter.
+    // --- Fabric detail: local contrast on the CLOTHING (never the face), so
+    // folds and embroidery of the scarf and dress stay visible when brightened.
     const V = CONFIG.vivid;
+    const blur0 = V.fabricDetail > 0 ? boxBlur(lum0, cols, rows, 4, 2) : null;
+    const fcX = state.eyes.mid.x;
+    const fcY = state.eyes.mid.y + 0.55 * state.eyes.d;
+    const frX = 1.05 * state.eyes.d;
+    const frY = 1.45 * state.eyes.d;
+
+    // --- Vivid colours on the person: same hues, richer and brighter.
     for (let i = 0; i < n; i++) {
       if (subj[i] <= 0) continue;
-      const r = rgbF[i * 3], g = rgbF[i * 3 + 1], b = rgbF[i * 3 + 2];
+      let r = rgbF[i * 3], g = rgbF[i * 3 + 1], b = rgbF[i * 3 + 2];
+      if (blur0) {
+        const px = state.crop.x + ((i % cols) + 0.5) * (state.crop.w / cols);
+        const py = state.crop.y + (((i / cols) | 0) + 0.5) * (state.crop.h / rows);
+        const faceW = 1 - smoothstep(0.8, 1.15, Math.hypot((px - fcX) / frX, (py - fcY) / frY));
+        const gain = V.fabricDetail * (1 - faceW);
+        if (gain > 0 && lum0[i] > 0.01) {
+          const target = clamp(lum0[i] + gain * (lum0[i] - blur0[i]), 0, 1);
+          const q = target / lum0[i];
+          r *= q; g *= q; b *= q;
+        }
+      }
       const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       // 1. Richer colour (saturation around the pixel's own brightness).
       let R = Y + (r - Y) * V.saturation;
@@ -576,7 +606,9 @@
       let B = Y + (b - Y) * V.saturation;
       // 2. Brightness + contrast applied to LUMINANCE only, then the colour is
       //    scaled as a whole, so every hue (e.g. skin tone) stays true.
-      const Y2 = clamp(128 + (Y * V.brightness - 128) * V.contrast, 0, 255);
+      // Highlights roll off softly instead of clipping, so bright fabric
+      // (the pale pink dress) keeps its folds and embroidery.
+      const Y2 = 255 * softKnee(Math.max(0, 128 + (Y * V.brightness - 128) * V.contrast) / 255, 0.72);
       const k = Y > 1 ? Y2 / Y : 1;
       R = Math.max(0, R * k); Gc = Math.max(0, Gc * k); B = Math.max(0, B * k);
       // 3. If a channel would exceed 255, scale all three down together (no hue shift).
@@ -604,7 +636,8 @@
     const lo = sorted[Math.floor(sorted.length * 0.02)];
     const hi = sorted[Math.floor(sorted.length * 0.93)]; // more of the face reaches the brightest characters
     const span = Math.max(0.05, hi - lo);
-    const norm = (v) => clamp((v - lo) / span, 0, 1);
+    // Values above the face's range roll off softly (no flat white areas).
+    const norm = (v) => softKnee(Math.max(0, (v - lo) / span), 0.8);
     const ln = lum.map(norm);
 
     // --- Detail boost (local contrast, like sharpening) on the person: makes

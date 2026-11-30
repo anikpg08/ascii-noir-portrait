@@ -137,6 +137,7 @@ How the photo fills the screen is set by `fit` in `CONFIG`:
 | `enterScreen` | Show the "Tap to begin" screen when the browser blocks music (`true`/`false`) |
 | `closeUp` | How close the framing is (smaller = closer; `0` = whole photo) |
 | `vivid.saturation`, `brightness`, `contrast`, `detail` | Colour richness, brightness, contrast and feature detail of the person |
+| `vivid.fabricDetail` | Extra texture for scarf and dress folds (`0` = off; the face is never affected) |
 | `ghost.opacity`, `ghost.chars` | Visibility of the faint background (`0` = pure black) and its characters |
 | `image.mask` | Path of the person mask |
 | `intro.speed` | Speed of the cinematic opening: `1` ≈ 1 second, `1.5` faster, `0.7` slower |
@@ -239,6 +240,21 @@ Everything in a **public** GitHub repository, including `portrait.jpg`, `portrai
 | The blink appears beside the eyes | Run `?calibrate` again and paste the new `eyes` settings. |
 
 ## Changelog
+
+**Noir edition 1.3**
+- Natural shoulders: the cut-out mask now has smooth, rounded slopes on both shoulders (no sharp corner on the right, no boxy edge on the left).
+- Bright areas roll off softly instead of turning flat white, so the dress and scarf keep more of their folds and embroidery (`vivid.fabricDetail`, never applied to the face).
+- Files to replace: `script.js`, `README.md`, and `images/portrait-mask.png`.
+
+**Noir edition 1.2**
+- Smallest characters (about 2.6 px), so the picture shows through in much more detail on phones and large screens.
+- To change the size, edit `targetCellPx` in `script.js` (for example `3.5` for larger characters).
+- Files to replace: `script.js`, `README.md`.
+
+**Noir edition 1.1**
+- Maximum brightness and contrast: brighter characters, stronger glow and deeper blacks, while every colour keeps its true hue (skin tone stays natural).
+- Tune it with `vivid.brightness`, `vivid.contrast`, `glyphBoost` and `cellFill` in `script.js`.
+- Files to replace: `script.js`, `README.md`.
 
 **Noir edition 1.0**
 - Made from the original Animated ASCII Portrait (version 3.3), restyled to match the reference ASCII design: cut-out person, black background, crisp `0 O o = - .` characters, vivid colours, detail boost, close-up framing and a ghost background.
